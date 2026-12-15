@@ -15,23 +15,27 @@ def emoji_key(emoji: str) -> str:
 class Config:
     token: str
     channel: str  # name or id of the channel with the role message
-    roles: tuple[tuple[str, str], ...]  # (emoji, role name or id), in display order
+    roles: tuple[tuple[str, tuple[str, ...]], ...]  # (emoji, role names or ids), in display order
+    hint: str = ""  # extra line under the role list
 
 
-def parse_roles(raw: str) -> tuple[tuple[str, str], ...]:
-    """``emoji=role`` pairs, comma separated, e.g. ``⛏️=Minecraft``; a role is an exact name or an id."""
-    pairs: list[tuple[str, str]] = []
+def parse_roles(raw: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``emoji=role[+role…]`` pairs, comma separated, e.g. ``✅=Spieler+verified``; a role is a name or an id.
+
+    The first role of a pair is the one shown in the message, further roles are given and taken along (markers)."""
+    pairs: list[tuple[str, tuple[str, ...]]] = []
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
         emoji, sep, role = part.partition("=")
-        emoji, role = emoji.strip(), role.strip()
-        if not sep or not emoji or not role:
+        emoji = emoji.strip()
+        roles = tuple(r.strip() for r in role.split("+") if r.strip())
+        if not sep or not emoji or not roles:
             raise ValueError(f"PICKER_ROLES: expected emoji=role, got {part!r}")
         if any(emoji_key(e) == emoji_key(emoji) for e, _ in pairs):
             raise ValueError(f"PICKER_ROLES: emoji {emoji} used twice")
-        pairs.append((emoji, role))
+        pairs.append((emoji, roles))
     return tuple(pairs)
 
 
@@ -48,4 +52,4 @@ def load(env: dict[str, str] | None = None) -> Config:
         raise ValueError("PICKER_ROLES is empty")
     if len(roles) > 20:
         raise ValueError("PICKER_ROLES: at most 20 roles (Discord allows 20 reactions per message)")
-    return Config(token=token, channel=channel, roles=roles)
+    return Config(token=token, channel=channel, roles=roles, hint=env.get("ROLE_HINT", "").strip())
