@@ -4,9 +4,10 @@ Discord bot of the Mighty Gaming server. Standalone: it does not talk to the gam
 
 ## Features
 
-- **Role picker:** `/rollenwahl` (needs *Manage Roles*) posts a panel with one button per role in the current
-  channel. A click gives the role, a second click takes it away; the answer is only visible to the clicker.
-  Buttons carry the role id, so every panel keeps working after a restart and the bot keeps no state.
+- **Reaction roles:** the bot keeps one message in a fixed channel (`ROLE_CHANNEL`) with one emoji per role
+  and adds the reactions itself. Reacting gives the role, removing the reaction takes it away. No command needed:
+  at start the bot finds its own message (embed title "Rollen wählen"), posts it if missing and updates it when
+  the configuration changed. Reactions added while the bot was offline are caught up at start.
   First use: the Minecraft role, which unlocks the Minecraft channel.
 
 ## Configuration
@@ -14,20 +15,19 @@ Discord bot of the Mighty Gaming server. Standalone: it does not talk to the gam
 | Variable | Meaning |
 |---|---|
 | `DISCORD_TOKEN` | bot token (secret, from Vault `apps/server/tmg-discord-bot/app`, key `DISCORD_TOKEN`) |
-| `PICKER_ROLES` | comma separated role names (exact) or role ids offered in the picker, at most 25, in button order, e.g. `Minecraft` |
-
-`/rollenwahl` is a global command, so no server id is needed; the bot is meant for one server.
+| `ROLE_CHANNEL` | name or id of the channel with the role message, e.g. `rollen` |
+| `PICKER_ROLES` | `emoji=role` pairs, comma separated, role as exact name or id, at most 20, e.g. `⛏️=Minecraft` |
 
 ## Discord setup (once)
 
 1. Developer Portal: new application, tab *Bot*: reset token, put it into Vault. No privileged intents needed.
-2. Invite: `https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot+applications.commands&permissions=268454912`
-   (View Channels, Send Messages, Embed Links, Manage Roles).
-3. Server settings, *Roles*: drag the bot's role above every role of the picker, otherwise Discord refuses.
-4. The Minecraft channel: `@everyone` without *View Channel*, the Minecraft role with it.
-5. In the channel for the panel: `/rollenwahl`.
+2. Invite: `https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot&permissions=268520512`
+   (View Channels, Send Messages, Embed Links, Add Reactions, Read Message History, Manage Roles).
+3. Server settings, *Roles*: drag the bot's role above every role it hands out, otherwise Discord refuses.
+4. The role channel: everyone may read and react, only the bot may write. The Minecraft channel: `@everyone`
+   without *View Channel*, the Minecraft role with it.
 
-Adding a role later: add it to `PICKER_ROLES` (deploy repo), then post the panel again and delete the old one.
+Adding a role: add a pair to `PICKER_ROLES` (deploy repo) and redeploy; the bot edits its message and adds the emoji.
 
 ## Development
 

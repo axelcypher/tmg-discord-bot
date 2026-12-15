@@ -8,7 +8,6 @@ import pathlib
 import time
 
 import discord
-from discord import app_commands
 
 from . import config, picker
 
@@ -18,28 +17,13 @@ HEARTBEAT = pathlib.Path("/tmp/heartbeat")
 
 class Bot(discord.Client):
     def __init__(self, cfg: config.Config) -> None:
-        # default intents are enough: no member list, no message content
+        # default intents (guilds, guild reactions) are enough: no member list, no message content
         super().__init__(intents=discord.Intents.default())
         self.cfg = cfg
-        self.tree = app_commands.CommandTree(self)
-        self._register_commands()
-
-    def _register_commands(self) -> None:
-        @self.tree.command(name="rollenwahl", description="Postet hier die Rollenwahl (Knöpfe zum Selbstwählen)")
-        @app_commands.default_permissions(manage_roles=True)
-        @app_commands.guild_only()
-        async def rollenwahl(interaction: discord.Interaction) -> None:
-            roles = picker.resolve(self.cfg.picker_roles, list(interaction.guild.roles))
-            if not roles:
-                await interaction.response.send_message("Keine der eingestellten Rollen gibt es auf diesem Server.", ephemeral=True)
-                return
-            await interaction.channel.send(embed=picker.panel_embed(), view=picker.panel_view(roles))
-            await interaction.response.send_message("Rollenwahl gepostet.", ephemeral=True)
-            log.info("panel posted in #%s by %s (%d roles)", interaction.channel, interaction.user, len(roles))
+        self.message_id: int | None = None
+        self.mapping: list = []
 
     async def setup_hook(self) -> None:
-        # global command: the bot is on one server only, no server id to configure
-        await self.tree.sync()
         self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
     async def _heartbeat(self) -> None:
@@ -48,36 +32,88 @@ class Bot(discord.Client):
                 HEARTBEAT.write_text(str(int(time.time())))
             await asyncio.sleep(30)
 
-    async def on_ready(self) -> None:
+    def _channel(self) -> discord.TextChannel | None:
         for guild in self.guilds:
-            found = picker.resolve(self.cfg.picker_roles, list(guild.roles))
-            log.info("logged in as %s on %s, picker roles: %s", self.user, guild.name, ", ".join(r.name for r in found) or "none found")
+            for ch in guild.text_channels:
+                if str(ch.id) == self.cfg.channel or ch.name == self.cfg.channel:
+                    return ch
+        return None
 
-    async def on_interaction(self, interaction: discord.Interaction) -> None:
-        if interaction.type is not discord.InteractionType.component:
+    async def on_ready(self) -> None:
+        log.info("logged in as %s", self.user)
+        channel = self._channel()
+        if channel is None:
+            log.error("channel %s not found", self.cfg.channel)
             return
-        role_id = picker.role_id_from((interaction.data or {}).get("custom_id", ""))
-        if role_id is None:
+        self.mapping = picker.resolve(self.cfg.roles, list(channel.guild.roles))
+        missing = [entry for emoji, entry in self.cfg.roles if not picker.resolve(((emoji, entry),), list(channel.guild.roles))]
+        if missing:
+            log.error("roles not found: %s", ", ".join(missing))
+        if not self.mapping:
             return
-        member = interaction.user
-        guild = interaction.guild
-        allowed = picker.resolve(self.cfg.picker_roles, list(guild.roles)) if guild else []
-        role = next((r for r in allowed if r.id == role_id), None)
-        if role is None or not isinstance(member, discord.Member):
-            await interaction.response.send_message("Diese Rolle kann man hier nicht (mehr) wählen.", ephemeral=True)
-            return
-        added = role not in member.roles
+        message = None
+        async for m in channel.history(limit=50):
+            if m.author == self.user and m.embeds and m.embeds[0].title == picker.TITLE:
+                message = m
+                break
+        embed = picker.embed(self.mapping)
+        if message is None:
+            message = await channel.send(embed=embed)
+            log.info("role message posted in #%s", channel.name)
+        elif message.embeds[0].description != embed.description:
+            await message.edit(embed=embed)
+            log.info("role message updated in #%s", channel.name)
+        self.message_id = message.id
+        present = {config.emoji_key(str(r.emoji)) for r in message.reactions if r.me}
+        for emoji, _ in self.mapping:
+            if config.emoji_key(emoji) not in present:
+                await message.add_reaction(emoji)
+        await self._catch_up(message)
+        log.info("reaction roles ready: %s", ", ".join(f"{e} {r.name}" for e, r in self.mapping))
+
+    async def _catch_up(self, message: discord.Message) -> None:
+        """Give roles for reactions added while the bot was offline (removals then are not visible afterwards)."""
+        message = await message.channel.fetch_message(message.id)
+        for reaction in message.reactions:
+            role = picker.role_for(str(reaction.emoji), self.mapping)
+            if role is None:
+                continue
+            async for user in reaction.users():
+                if user.bot:
+                    continue
+                await self._set(message.guild, user.id, role, True)
+
+    async def _set(self, guild: discord.Guild, user_id: int, role, add: bool) -> None:
         try:
-            if added:
-                await member.add_roles(role, reason="Rollenwahl")
+            member = guild.get_member(user_id) or await guild.fetch_member(user_id)
+        except discord.NotFound:
+            return
+        if member.bot or (role in member.roles) == add:
+            return
+        try:
+            if add:
+                await member.add_roles(role, reason="Reaction Role")
             else:
-                await member.remove_roles(role, reason="Rollenwahl")
+                await member.remove_roles(role, reason="Reaction Role")
         except discord.Forbidden:
             log.error("no permission for role %s (%s): bot role must be above it and have Manage Roles", role.name, role.id)
-            await interaction.response.send_message("Das darf ich gerade nicht. Sag bitte einem Admin Bescheid.", ephemeral=True)
             return
-        log.info("%s %s role %s", member, "took" if added else "dropped", role.name)
-        await interaction.response.send_message(picker.toggle_text(role.name, added), ephemeral=True)
+        log.info("%s %s role %s", member, "took" if add else "dropped", role.name)
+
+    async def _on_reaction(self, payload: discord.RawReactionActionEvent, add: bool) -> None:
+        if payload.message_id != self.message_id or payload.user_id == self.user.id or payload.guild_id is None:
+            return
+        role = picker.role_for(str(payload.emoji), self.mapping)
+        guild = self.get_guild(payload.guild_id)
+        if role is None or guild is None:
+            return
+        await self._set(guild, payload.user_id, role, add)
+
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+        await self._on_reaction(payload, True)
+
+    async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent) -> None:
+        await self._on_reaction(payload, False)
 
 
 def main() -> None:
