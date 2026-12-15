@@ -8,7 +8,7 @@ Discord bot of the Mighty Gaming server. Standalone: it does not talk to the gam
   and adds the reactions itself. Reacting gives the role, removing the reaction takes it away. No command needed:
   at start the bot finds its own message (embed title "Rollen wählen"), posts it if missing and updates it when
   the configuration changed. Reactions added while the bot was offline are caught up at start.
-  First use: the Minecraft role, which unlocks the Minecraft channel.
+  At start the bot logs all roles of the server with their ids.
 
 ## Configuration
 
@@ -16,7 +16,8 @@ Discord bot of the Mighty Gaming server. Standalone: it does not talk to the gam
 |---|---|
 | `DISCORD_TOKEN` | bot token (secret, from Vault `apps/server/tmg-discord-bot/app`, key `DISCORD_TOKEN`) |
 | `ROLE_CHANNEL` | name or id of the channel with the role message, e.g. `rollen` |
-| `PICKER_ROLES` | `emoji=role` pairs, comma separated, role as exact name or id, at most 20, e.g. `⛏️=Minecraft` |
+| `PICKER_ROLES` | `emoji=role[+role…]` pairs, comma separated, role as name (case-insensitive) or id, at most 20, e.g. `✅=Spieler+verified`; the first role is shown, further ones are given and taken along as markers |
+| `ROLE_HINT` | optional line under the role list, e.g. what to do next |
 
 ## Discord setup (once)
 

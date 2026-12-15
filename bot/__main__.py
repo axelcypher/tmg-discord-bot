@@ -45,8 +45,10 @@ class Bot(discord.Client):
         if channel is None:
             log.error("channel %s not found", self.cfg.channel)
             return
-        self.mapping = picker.resolve(self.cfg.roles, list(channel.guild.roles))
-        missing = [entry for emoji, entry in self.cfg.roles if not picker.resolve(((emoji, entry),), list(channel.guild.roles))]
+        guild_roles = list(channel.guild.roles)
+        log.info("roles on %s: %s", channel.guild.name, ", ".join(f"{r.name} ({r.id})" for r in guild_roles))
+        self.mapping = picker.resolve(self.cfg.roles, guild_roles)
+        missing = picker.missing(self.cfg.roles, guild_roles)
         if missing:
             log.error("roles not found: %s", ", ".join(missing))
         if not self.mapping:
@@ -56,7 +58,7 @@ class Bot(discord.Client):
             if m.author == self.user and m.embeds and m.embeds[0].title == picker.TITLE:
                 message = m
                 break
-        embed = picker.embed(self.mapping)
+        embed = picker.embed(self.mapping, self.cfg.hint)
         if message is None:
             message = await channel.send(embed=embed)
             log.info("role message posted in #%s", channel.name)
@@ -69,45 +71,47 @@ class Bot(discord.Client):
             if config.emoji_key(emoji) not in present:
                 await message.add_reaction(emoji)
         await self._catch_up(message)
-        log.info("reaction roles ready: %s", ", ".join(f"{e} {r.name}" for e, r in self.mapping))
+        log.info("reaction roles ready: %s", ", ".join(f"{e} {'+'.join(r.name for r in rs)}" for e, rs in self.mapping))
 
     async def _catch_up(self, message: discord.Message) -> None:
         """Give roles for reactions added while the bot was offline (removals then are not visible afterwards)."""
         message = await message.channel.fetch_message(message.id)
         for reaction in message.reactions:
-            role = picker.role_for(str(reaction.emoji), self.mapping)
-            if role is None:
+            roles = picker.roles_for(str(reaction.emoji), self.mapping)
+            if not roles:
                 continue
             async for user in reaction.users():
                 if user.bot:
                     continue
-                await self._set(message.guild, user.id, role, True)
+                await self._set(message.guild, user.id, roles, True)
 
-    async def _set(self, guild: discord.Guild, user_id: int, role, add: bool) -> None:
+    async def _set(self, guild: discord.Guild, user_id: int, roles: list, add: bool) -> None:
         try:
             member = guild.get_member(user_id) or await guild.fetch_member(user_id)
         except discord.NotFound:
             return
-        if member.bot or (role in member.roles) == add:
+        todo = [r for r in roles if (r in member.roles) != add]
+        if member.bot or not todo:
             return
         try:
             if add:
-                await member.add_roles(role, reason="Reaction Role")
+                await member.add_roles(*todo, reason="Reaction Role")
             else:
-                await member.remove_roles(role, reason="Reaction Role")
+                await member.remove_roles(*todo, reason="Reaction Role")
         except discord.Forbidden:
-            log.error("no permission for role %s (%s): bot role must be above it and have Manage Roles", role.name, role.id)
+            names = ", ".join(f"{r.name} ({r.id})" for r in todo)
+            log.error("no permission for %s: bot role must be above them and have Manage Roles", names)
             return
-        log.info("%s %s role %s", member, "took" if add else "dropped", role.name)
+        log.info("%s %s %s", member, "took" if add else "dropped", ", ".join(r.name for r in todo))
 
     async def _on_reaction(self, payload: discord.RawReactionActionEvent, add: bool) -> None:
         if payload.message_id != self.message_id or payload.user_id == self.user.id or payload.guild_id is None:
             return
-        role = picker.role_for(str(payload.emoji), self.mapping)
+        roles = picker.roles_for(str(payload.emoji), self.mapping)
         guild = self.get_guild(payload.guild_id)
-        if role is None or guild is None:
+        if not roles or guild is None:
             return
-        await self._set(guild, payload.user_id, role, add)
+        await self._set(guild, payload.user_id, roles, add)
 
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
         await self._on_reaction(payload, True)
