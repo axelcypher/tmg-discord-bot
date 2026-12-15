@@ -14,8 +14,9 @@ Discord bot of the Mighty Gaming server. Standalone: it does not talk to the gam
 | Variable | Meaning |
 |---|---|
 | `DISCORD_TOKEN` | bot token (secret, from Vault `apps/server/tmg-discord-bot/app`, key `DISCORD_TOKEN`) |
-| `DISCORD_GUILD_ID` | id of the Discord server; the slash command is registered there only |
-| `PICKER_ROLES` | comma separated role ids offered in the picker (at most 25), in button order |
+| `PICKER_ROLES` | comma separated role names (exact) or role ids offered in the picker, at most 25, in button order, e.g. `Minecraft` |
+
+`/rollenwahl` is a global command, so no server id is needed; the bot is meant for one server.
 
 ## Discord setup (once)
 
@@ -26,7 +27,7 @@ Discord bot of the Mighty Gaming server. Standalone: it does not talk to the gam
 4. The Minecraft channel: `@everyone` without *View Channel*, the Minecraft role with it.
 5. In the channel for the panel: `/rollenwahl`.
 
-Adding a role later: add its id to `PICKER_ROLES` (deploy repo), then post the panel again and delete the old one.
+Adding a role later: add it to `PICKER_ROLES` (deploy repo), then post the panel again and delete the old one.
 
 ## Development
 

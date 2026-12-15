@@ -1,0 +1,36 @@
+name: CI
+
+# Ruft den Standard-Workflow der Gruppe aus axelcypher/ci-workflows auf (Regeln: homelab-docs, GitHub-Repos nach Gruppen).
+# PR -> Prüfungen und Testbuild · Push dev -> Testbuild (:dev) · Push main mit neuer VERSION -> Release und Deploy-PR
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # Release-Job von container.yml legt Tag und GitHub-Release an
+  packages: write
+
+jobs:
+  ci:
+    uses: axelcypher/ci-workflows/.github/workflows/container.yml@v1
+    with:
+      # Öffentliches Repo: GitHub-hosted
+      runs-on: '"ubuntu-latest"'
+      deploy-repo: axelcypher/gitops-gameserver
+      deploy-file: apps/docker/tmg-discord-bot/prod.env
+      deploy-kind: env
+      deploy-key: TMG_DISCORD_BOT_IMAGE_VERSION
+      release-on-main: true
+      python-version: '3.13'
+      check-command: pip install -q -r requirements-dev.txt && ruff check . && ruff format --check . && python -m pytest -q
+      smoke-command: bash scripts/smoke-test.sh
+    secrets: inherit
