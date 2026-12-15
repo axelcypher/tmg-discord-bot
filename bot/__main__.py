@@ -41,12 +41,14 @@ class Bot(discord.Client):
 
     async def on_ready(self) -> None:
         log.info("logged in as %s", self.user)
+        for guild in self.guilds:
+            log.info("roles on %s: %s", guild.name, ", ".join(f"{r.name} ({r.id})" for r in guild.roles))
+            log.info("channels on %s: %s", guild.name, ", ".join(f"{c.name} ({c.id})" for c in guild.text_channels))
         channel = self._channel()
         if channel is None:
             log.error("channel %s not found", self.cfg.channel)
             return
         guild_roles = list(channel.guild.roles)
-        log.info("roles on %s: %s", channel.guild.name, ", ".join(f"{r.name} ({r.id})" for r in guild_roles))
         self.mapping = picker.resolve(self.cfg.roles, guild_roles)
         missing = picker.missing(self.cfg.roles, guild_roles)
         if missing:
