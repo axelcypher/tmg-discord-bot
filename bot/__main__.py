@@ -6,6 +6,7 @@ import asyncio
 import logging
 import pathlib
 import time
+import weakref
 
 import aiohttp
 import discord
@@ -26,13 +27,16 @@ class Bot(discord.Client):
         self._setup_lock = asyncio.Lock()
         self._setup_done = False
         self._setup_retry = False  # Discord failed during the setup, the heartbeat tries again
+        # one lock per player with a click being handled; unused ones disappear by themselves
+        self._member_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
 
     async def setup_hook(self) -> None:
         self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
     async def _heartbeat(self) -> None:
         while True:
-            if self.is_ready() and not self.is_closed():
+            # is_ready() stays true when the connection breaks
+            if self.is_ready() and not self.is_closed() and self.ws.open:
                 if self.message_id is not None:  # without the role message the bot does nothing: not healthy
                     HEARTBEAT.write_text(str(int(time.time())))
                 if self._setup_retry:
@@ -84,7 +88,7 @@ class Bot(discord.Client):
         if not self.mapping:
             return False
         message = None
-        async for m in channel.history(limit=50):
+        async for m in channel.history(limit=None):
             if m.author == self.user and m.embeds and m.embeds[0].title == picker.TITLE:
                 message = m
                 break
@@ -99,7 +103,12 @@ class Bot(discord.Client):
         present = {config.emoji_key(str(r.emoji)) for r in message.reactions if r.me}
         for emoji, _ in self.mapping:
             if config.emoji_key(emoji) not in present:
-                await message.add_reaction(emoji)
+                try:
+                    await message.add_reaction(emoji)
+                except discord.DiscordServerError:
+                    raise  # a disturbance: the whole setup is tried again
+                except discord.HTTPException as err:
+                    log.error("reaction %s not added: %s", emoji, err)
         await self._catch_up(message)
         log.info("reaction roles ready: %s", ", ".join(f"{e} {'+'.join(r.name for r in rs)}" for e, rs in self.mapping))
         return True
@@ -107,6 +116,7 @@ class Bot(discord.Client):
     async def _catch_up(self, message: discord.Message) -> None:
         """Give roles for reactions added while the bot was offline (removals then are not visible afterwards)."""
         message = await message.channel.fetch_message(message.id)
+        disturbance: discord.DiscordServerError | None = None
         for reaction in message.reactions:
             roles = picker.roles_for(str(reaction.emoji), self.mapping)
             if not roles:
@@ -114,9 +124,22 @@ class Bot(discord.Client):
             async for user in reaction.users():
                 if user.bot:
                     continue
-                await self._set(message.guild, user.id, roles, True)
+                try:
+                    await self._set(message.guild, user.id, roles, True)
+                except discord.HTTPException as err:
+                    log.warning("catching up %s failed: %s", user, err)
+                    if isinstance(err, discord.DiscordServerError):
+                        disturbance = err
+        if disturbance:
+            raise disturbance  # everyone else is done; the setup is tried again for those who failed
 
     async def _set(self, guild: discord.Guild, user_id: int, roles: list, add: bool) -> None:
+        """One click of a player after the other, otherwise a quick second one still sees the old roles."""
+        lock = self._member_locks.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            await self._change_roles(guild, user_id, roles, add)
+
+    async def _change_roles(self, guild: discord.Guild, user_id: int, roles: list, add: bool) -> None:
         try:
             # not guild.get_member(): without the members intent it only knows members in voice channels, with the
             # roles they had when they joined

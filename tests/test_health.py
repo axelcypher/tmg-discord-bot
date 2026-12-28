@@ -11,8 +11,7 @@ import types
 from pathlib import Path
 from unittest import mock
 
-import pytest
-from fake_discord import ALICE, main, story
+from fake_discord import ALICE, BOB, main, story
 
 IN_THE_IMAGE = main.HEARTBEAT.as_posix()
 
@@ -87,7 +86,6 @@ async def test_bot_without_its_message_is_not_healthy_and_tries_again(server):
         assert healthy(server.heartbeat)
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="BUG DB-3: the heartbeat goes on while Discord is unreachable")
 @story
 async def test_bot_without_connection_sends_no_heartbeat(server):
     with clock() as half_a_minute_later:
@@ -96,3 +94,20 @@ async def test_bot_without_connection_sends_no_heartbeat(server):
         server.heartbeat.unlink(missing_ok=True)
         await half_a_minute_later()
         assert not server.heartbeat.exists()
+
+
+@story
+async def test_player_who_failed_during_the_catch_up_is_tried_again(server):
+    await server.start_bot()
+    await server.stop_bot()
+    await server.react(ALICE, "🪓")
+    await server.react(BOB, "🪓")
+    with clock() as half_a_minute_later:
+        server.fail_once("PUT .*/roles/.*", 503, text="upstream connect error")
+        await server.start_bot()
+        assert [server.members[ALICE], server.members[BOB]].count({"Valheim"}) == 1
+        await half_a_minute_later()
+        async with asyncio.timeout(10):
+            while not server.bot._setup_done:
+                await asyncio.sleep(0.01)
+    assert server.members[ALICE] == server.members[BOB] == {"Valheim"}

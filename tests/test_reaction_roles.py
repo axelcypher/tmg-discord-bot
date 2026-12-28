@@ -3,15 +3,9 @@
 import asyncio
 import contextlib
 
-import pytest
 from fake_discord import ALICE, BOB, BOT, OTHER_BOT, story
 
 from bot import picker
-
-
-def bug(text):
-    return pytest.mark.xfail(raises=AssertionError, strict=True, reason=f"BUG {text}")
-
 
 # giving and taking roles
 
@@ -99,7 +93,6 @@ async def test_player_in_a_voice_channel_can_take_the_reaction_back(server):
     assert server.members[ALICE] == set()
 
 
-@bug("DB-4: a reaction taken back while the role is still being given leaves the role behind")
 @story
 async def test_last_click_wins(server):
     """The reaction is taken back while Discord is still busy giving the role."""
@@ -189,7 +182,6 @@ async def test_message_of_someone_else_with_the_same_title_is_left_alone(server)
     assert len(server.role_messages) == 1
 
 
-@bug("DB-5: a second role message is posted when 50 newer messages follow")
 @story
 async def test_message_is_found_again_below_many_newer_ones(server):
     await server.start_bot()
@@ -239,19 +231,18 @@ async def test_largest_allowed_configuration_fits_into_the_limits_of_discord(ser
     assert list(server.role_message["reactions"]) == emoji
 
 
-@bug("DB-6: one wrong emoji keeps all later ones from being added")
 @story
 async def test_one_wrong_emoji_does_not_stop_the_others(server):
     server.unknown_emoji = {"pick"}
     await server.start_bot(roles="⛏️=Minecraft,:pick:=verified,🪓=Valheim")
     server.errors.clear()
     assert list(server.role_message["reactions"]) == ["⛏", "🪓"]
+    assert "reaction :pick: not added" in server.log.text
 
 
 # disturbances
 
 
-@bug("DB-7: one failed player ends the catch-up for all others")
 @story
 async def test_catch_up_goes_on_after_one_player_failed(server):
     await server.start_bot()
