@@ -7,6 +7,7 @@ import logging
 import pathlib
 import time
 
+import aiohttp
 import discord
 
 from . import config, picker
@@ -22,6 +23,9 @@ class Bot(discord.Client):
         self.cfg = cfg
         self.message_id: int | None = None
         self.mapping: list = []
+        self._setup_lock = asyncio.Lock()
+        self._setup_done = False
+        self._setup_retry = False  # Discord failed during the setup, the heartbeat tries again
 
     async def setup_hook(self) -> None:
         self._heartbeat_task = asyncio.create_task(self._heartbeat())
@@ -29,7 +33,11 @@ class Bot(discord.Client):
     async def _heartbeat(self) -> None:
         while True:
             if self.is_ready() and not self.is_closed():
-                HEARTBEAT.write_text(str(int(time.time())))
+                if self.message_id is not None:  # without the role message the bot does nothing: not healthy
+                    HEARTBEAT.write_text(str(int(time.time())))
+                if self._setup_retry:
+                    self._setup_retry = False
+                    self._retry_task = asyncio.create_task(self._try_setup())
             await asyncio.sleep(30)
 
     def _channel(self) -> discord.TextChannel | None:
@@ -44,17 +52,37 @@ class Bot(discord.Client):
         for guild in self.guilds:
             log.info("roles on %s: %s", guild.name, ", ".join(f"{r.name} ({r.id})" for r in guild.roles))
             log.info("channels on %s: %s", guild.name, ", ".join(f"{c.name} ({c.id})" for c in guild.text_channels))
+        self._setup_done = False
+        await self._try_setup()
+
+    async def on_guild_available(self, _: discord.Guild) -> None:
+        """During a disturbance Discord sends the server only after READY."""
+        if self.is_ready():
+            await self._try_setup()
+
+    async def _try_setup(self) -> None:
+        async with self._setup_lock:
+            if self._setup_done:
+                return
+            try:
+                self._setup_done = await self._setup()
+            except (discord.DiscordServerError, aiohttp.ClientError, OSError) as err:
+                log.warning("setup failed, trying again: %s", err)
+                self._setup_retry = True
+
+    async def _setup(self) -> bool:
+        """Finds or posts the role message; False if channel or roles are missing."""
         channel = self._channel()
         if channel is None:
             log.error("channel %s not found", self.cfg.channel)
-            return
+            return False
         guild_roles = list(channel.guild.roles)
         self.mapping = picker.resolve(self.cfg.roles, guild_roles)
         missing = picker.missing(self.cfg.roles, guild_roles)
         if missing:
             log.error("roles not found: %s", ", ".join(missing))
         if not self.mapping:
-            return
+            return False
         message = None
         async for m in channel.history(limit=50):
             if m.author == self.user and m.embeds and m.embeds[0].title == picker.TITLE:
@@ -74,6 +102,7 @@ class Bot(discord.Client):
                 await message.add_reaction(emoji)
         await self._catch_up(message)
         log.info("reaction roles ready: %s", ", ".join(f"{e} {'+'.join(r.name for r in rs)}" for e, rs in self.mapping))
+        return True
 
     async def _catch_up(self, message: discord.Message) -> None:
         """Give roles for reactions added while the bot was offline (removals then are not visible afterwards)."""

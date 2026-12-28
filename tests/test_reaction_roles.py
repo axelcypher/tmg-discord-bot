@@ -264,7 +264,6 @@ async def test_catch_up_goes_on_after_one_player_failed(server):
     assert [server.members[ALICE], server.members[BOB]].count({"Valheim"}) == 1
 
 
-@bug("DB-2: the bot does nothing until the next start when its setup fails once")
 @story
 async def test_bot_sets_itself_up_when_the_server_arrives_late(server):
     server.guild_available = False
