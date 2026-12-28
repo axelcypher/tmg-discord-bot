@@ -89,7 +89,9 @@ class Bot(discord.Client):
 
     async def _set(self, guild: discord.Guild, user_id: int, roles: list, add: bool) -> None:
         try:
-            member = guild.get_member(user_id) or await guild.fetch_member(user_id)
+            # not guild.get_member(): without the members intent it only knows members in voice channels, with the
+            # roles they had when they joined
+            member = await guild.fetch_member(user_id)
         except discord.NotFound:
             return
         todo = [r for r in roles if (r in member.roles) != add]

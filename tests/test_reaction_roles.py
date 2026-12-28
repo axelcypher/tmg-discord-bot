@@ -86,7 +86,6 @@ async def test_role_arrives_in_spite_of_the_rate_limit(server):
     assert server.members[ALICE] == {"Valheim"}
 
 
-@bug("DB-1: a member in a voice channel keeps the role, the cached roles are from the moment of joining")
 @story
 async def test_player_in_a_voice_channel_can_take_the_reaction_back(server):
     await server.start_bot(roles="⛏️=Minecraft")
