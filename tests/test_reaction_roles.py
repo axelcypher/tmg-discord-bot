@@ -86,7 +86,6 @@ async def test_role_arrives_in_spite_of_the_rate_limit(server):
     assert server.members[ALICE] == {"Valheim"}
 
 
-@bug("DB-1: a member in a voice channel keeps the role, the cached roles are from the moment of joining")
 @story
 async def test_player_in_a_voice_channel_can_take_the_reaction_back(server):
     await server.start_bot(roles="⛏️=Minecraft")
@@ -265,7 +264,6 @@ async def test_catch_up_goes_on_after_one_player_failed(server):
     assert [server.members[ALICE], server.members[BOB]].count({"Valheim"}) == 1
 
 
-@bug("DB-2: the bot does nothing until the next start when its setup fails once")
 @story
 async def test_bot_sets_itself_up_when_the_server_arrives_late(server):
     server.guild_available = False

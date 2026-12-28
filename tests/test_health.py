@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from fake_discord import main, story
+from fake_discord import ALICE, main, story
 
 IN_THE_IMAGE = main.HEARTBEAT.as_posix()
 
@@ -65,6 +65,24 @@ async def test_connected_bot_is_healthy(server):
         await half_a_minute_later()
         assert healthy(server.heartbeat)
         server.heartbeat.unlink()
+        await half_a_minute_later()
+        assert healthy(server.heartbeat)
+
+
+@story
+async def test_bot_without_its_message_is_not_healthy_and_tries_again(server):
+    with clock() as half_a_minute_later:
+        server.fail_once("GET .*/messages", 503, text="upstream connect error")
+        await server.start_bot()
+        assert server.role_messages == []
+        await half_a_minute_later()
+        assert not server.heartbeat.exists()
+        async with asyncio.timeout(10):
+            while not server.bot._setup_done:
+                await asyncio.sleep(0.01)
+        await server.react(ALICE, "🪓")
+        await server.settle()
+        assert server.members[ALICE] == {"Valheim"}
         await half_a_minute_later()
         assert healthy(server.heartbeat)
 
